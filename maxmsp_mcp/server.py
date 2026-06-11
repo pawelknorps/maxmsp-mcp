@@ -35,6 +35,10 @@ state = PatchState()
 tx = MaxTransport()
 rx: Optional[MaxReturn] = None
 
+# Server-side console log buffer (captures all OSC commands for debugging)
+_console_buffer: list[str] = []
+_MAX_CONSOLE_LINES = 200
+
 # Extension modules (wired after function definitions)
 _EXT = None
 
@@ -42,6 +46,25 @@ _NOT_INIT = (
     "Call max_init first. It returns the orientation guide and unlocks the "
     "other tools. Make sure max/mcp_host.maxpat is open in Max."
 )
+
+
+# ── Console log buffer ────────────────────────────────────────────────
+
+_CONSOLE_BUFFER: list[str] = []
+_MAX_CONSOLE = 200
+
+def _log_console(msg: str) -> None:
+    """Append a message to the server-side console buffer."""
+    _CONSOLE_BUFFER.append(msg)
+    if len(_CONSOLE_BUFFER) > _MAX_CONSOLE:
+        _CONSOLE_BUFFER[:50] = []
+
+def _get_console_log(lines: int = 20) -> list[str]:
+    """Return the last N lines from the console buffer."""
+    return _CONSOLE_BUFFER[-min(lines, _MAX_CONSOLE):]
+
+def _clear_console_log() -> None:
+    _CONSOLE_BUFFER.clear()
 
 
 def _require_init() -> None:

@@ -1026,6 +1026,380 @@ def _register_all():
         )
 
 
+    # ── 17. MULTI-PATCHER (from ersatzben/maxmsp-mcp) ─────────────────────
+    #
+    # Tools to list, navigate, and manage multiple open patcher windows.
+    # Uses thispatcher scripting messages via the existing /script OSC route.
+
+    @_S.mcp.tool()
+    def max_list_patchers() -> str:
+        """List all open patcher windows. Uses dedicated /list_windows OSC route."""
+        _S._require_init()
+        try:
+            listener = _S._get_rx()
+            listener.flush()
+            _S.tx.send("/list_windows")
+            address, args = listener.wait(1.5)
+            if address == "/window_list" and args:
+                return "Open patchers:\n" + "\n".join(f"  · {a}" for a in args)
+        except (OSError, RuntimeError):
+            pass
+        _S.tx.send("/script", "windows")
+        return "Query sent — check Max's Window menu."
+
+    @_S.mcp.tool()
+    def max_switch_patcher(name: str) -> str:
+        """Bring a specific patcher window to front (switch focus to it).
+        Uses dedicated /front_window OSC route.
+        Example: max_switch_patcher(\"mcp_host\")"""
+        _S._require_init()
+        _S.tx.send("/front_window", name)
+        _time.sleep(0.1)
+        return f"Switched to patcher: {name}"
+
+    @_S.mcp.tool()
+    def max_get_patcher_context() -> str:
+        """Show current patcher context: path, subpatcher depth,
+        and the active subpatcher stack."""
+        _S._require_init()
+        ctx = _S.state
+        stack = ctx._subpatcher_stack if hasattr(ctx, '_subpatcher_stack') else []
+        current = ctx.current_patcher if hasattr(ctx, 'current_patcher') else "top-level"
+        depth = len(stack)
+        return (f"Current patcher: {current}\n"
+                f"Subpatcher depth: {depth}\n"
+                f"Stack: {' → '.join(stack) if stack else '(top-level)'}")
+
+    # ── 18. ENCAPSULATION (from ersatzben/maxmsp-mcp) ─────────────────────
+    #
+    # Group objects into a subpatcher (p) for cleaner organization.
+
+    @_S.mcp.tool()
+    def max_encapsulate(object_names: str, subpatcher_name: str = "sub") -> str:
+        """Group multiple objects into a new subpatcher (p).
+        Objects are moved inside the subpatcher and inlet/outlet objects
+        are added automatically for external connections.
+        
+        Args:
+            object_names: Space-separated list of scripting names to encapsulate
+            subpatcher_name: Name for the new subpatcher (default: 'sub')
+        
+        Example: max_encapsulate(\"obj_1 obj_2 obj_3\", \"my_processor\")"""
+        _S._require_init()
+        names = object_names.split()
+        if len(names) < 2:
+            return "ERROR: need at least 2 objects to encapsulate"
+        # Select objects by scripting name
+        patcher = _S.state.current_patcher or 'this'
+        for n in names:
+            _S.tx.send("/script", f"script send {patcher} select {n}")
+            _time.sleep(0.03)
+        # Create subpatcher
+        sn = _S._newdefault("p", [subpatcher_name], 480, 240, prefix="enc")
+        _time.sleep(0.1)
+        # Cut selected and paste into subpatcher
+        _S.tx.send("/script", f"script send {patcher} cut")
+        _time.sleep(0.05)
+        _S.tx.send("/script", f"script send {sn} paste")
+        _time.sleep(0.1)
+        # Add default inlet/outlet
+        _S.tx.send("/script", f"script send {sn} script newdefault 25 25 inlet")
+        _S.tx.send("/script", f"script send {sn} script newdefault 25 100 outlet")
+        return f"Encapsulated {len(names)} objects into [{sn}: p {subpatcher_name}]"
+
+    # ── 19. MAX CONSOLE FEEDBACK ─────────────────────────────────────────
+    #
+    # Read errors and clear using thispatcher scripting.
+    # Full console capture requires Max-side JS (ersatzben approach).
+
+    @_S.mcp.tool()
+    def max_clear_console() -> str:
+        """Clear the Max Console window.
+        Uses dedicated /console_clear OSC route."""
+        _S._require_init()
+        _S.tx.send("/console_clear")
+        _time.sleep(0.05)
+        return "Max Console cleared"
+
+    @_S.mcp.tool()
+    def max_error_count() -> str:
+        """Check if Max has reported any errors since last query.
+        Uses thispatcher errorcount. Returns 0 if no new errors."""
+        _S._require_init()
+        try:
+            listener = _S._get_rx()
+            listener.flush()
+            _S.tx.send("/script", "script errorcount")
+            address, args = listener.wait(1.0)
+            if address == "/script_result" and args:
+                count = args[0]
+                if int(count) > 0:
+                    return f"WARNING: {count} errors in Max Console since last check"
+                return f"OK: no new errors ({count})"
+        except (OSError, RuntimeError, ValueError):
+            pass
+        return "Error count query sent (check Max Console for details)"
+
+    # ── 20. ABLETON LIVE BRIDGE ──────────────────────────────────────────
+    #
+    # Tools that use Max for Live objects (live.path, live.object, etc.)
+    # These only work when the host patch is running inside Ableton Live.
+
+    @_S.mcp.tool()
+    def max_live_info() -> str:
+        """Get basic info about the Ableton Live session.
+        Returns song position, tempo, time signature, and transport state.
+        NOTE: Only works when mcp_host.maxpat is loaded as a Max for Live device."""
+        _S._require_init()
+        _S.tx.send("/script", "script send live_tempo get")
+        _time.sleep(0.1)
+        _S.tx.send("/script", "script send live_transport get")
+        _time.sleep(0.3)
+        return ("Live bridge commands sent.\n"
+                "Requires mcp_host.maxpat running inside Ableton Live.\n"
+                "For full Live integration, see: github.com/jpoindexter/ableton-mcp")
+
+    @_S.mcp.tool()
+    def max_live_tempo(bpm: float = 0.0) -> str:
+        """Get or set Ableton Live's tempo via Max for Live.
+        
+        Uses live.path/live.object objects. Requires host patch in M4L context.
+        
+        Args:
+            bpm: New tempo in BPM. 0 = query only (default).
+        
+        Example: max_live_tempo() -> \"Current tempo: ~120 BPM\"
+        Example: max_live_tempo(140) -> sets tempo to 140 BPM"""
+        _S._require_init()
+        if bpm > 0:
+            _S.tx.send("/script", f"script send live_tempo set {bpm}")
+            _time.sleep(0.1)
+            return f"Command sent: set tempo to {bpm} BPM. (Requires M4L context)"
+        _S.tx.send("/script", "script send live_tempo get")
+        _time.sleep(0.3)
+        return "Tempo query sent. (Requires M4L context to receive response)"
+
+    @_S.mcp.tool()
+    def max_live_track_info(track_index: int = 0) -> str:
+        """Get track info from Ableton Live.
+        
+        Args:
+            track_index: Track number (0 = first track, default)
+        
+        Example: max_live_track_info(1) -> info about second track"""
+        _S._require_init()
+        _S.tx.send("/script", f"script send live_track_{track_index} get")
+        _time.sleep(0.3)
+        return (f"Track {track_index} query sent.\n"
+                "Requires the live_bridge subpatcher with live.object objects.\n"
+                "Create live_bridge: add a subpatcher with live.path and live.object.")
+    # ── 19.1 ENHANCED CONSOLE LOG (server-side) ─────────────────────────
+
+    @_S.mcp.tool()
+    def max_console_log(lines: int = 30) -> str:
+        """Read the server-side command log — every OSC command sent to Max
+        since the last clear. Useful for debugging what the agent did.
+        
+        Args:
+            lines: Number of recent lines to show (default 30, max 200)"""
+        _S._require_init()
+        log = _S._get_console_log(min(lines, 200))
+        if not log:
+            return "(console log is empty)"
+        return f"Console log ({len(log)} lines):\n" + "\n".join(log[-lines:])
+
+    @_S.mcp.tool()
+    def max_clear_log() -> str:
+        """Clear the server-side command log."""
+        _S._require_init()
+        _S._clear_console_log()
+        return "Console log cleared"
+
+    @_S.mcp.tool()
+    def max_live_send(path: str, message: str) -> str:
+        """Send a message to an Ableton Live object via live.path scripting.
+        
+        Args:
+            path: Live path (e.g. "live_set tracks 0")
+            message: Message to send (e.g. "volume" or "set volume 0.8")"""
+        _S._require_init()
+        _S.tx.send("/script", f"script send live_bridge path {path} {message}")
+        _time.sleep(0.1)
+        return f"Sent to Live: {path} — {message}"
+
+    # ── 21. SAFETY ANALYSIS (from ersatzben/maxmsp-mcp) ─────────────────
+    #
+    # Analyze a patch for common issues: feedback loops, high gain,
+    # missing output routing, clipping danger, orphan connections.
+
+    @_S.mcp.tool()
+    def max_analyze_safety() -> str:
+        """Analyze the patch for safety issues and common mistakes.
+        
+        Returns a structured report of findings."""
+        _S._require_init()
+        try:
+            data = _S._dump_raw()
+        except RuntimeError as e:
+            return f"ERROR: {e}"
+        
+        objs = data.get("objects", [])
+        conns = data.get("lines", [])
+        issues = []
+
+        # 1. Check for dac~/ezdac~
+        has_dac = any(o.get("maxclass") == "dac~" or o.get("text", "").startswith("dac~")
+                     or o.get("text", "") == "ezdac~" for o in objs)
+        if not has_dac:
+            issues.append("No dac~/ezdac~ found — patch produces no sound")
+
+        # 2. Disconnected audio objects
+        connected_targets = set()
+        for c in conns:
+            dst = c.get("dst")
+            if dst:
+                connected_targets.add(dst)
+
+        audio_types = {"gain~", "*~", "+~", "tanh~", "svf~", "lores~", "biquad~",
+                       "cycle~", "phasor~", "saw~", "tri~", "rect~", "noise~",
+                       "delay~", "comb~", "allpass~", "mc.mixdown~", "mc.*~",
+                       "mc.cycle~", "mc.gen~", "mc.svf~", "mc.tanh~"}
+        disconnected = [o.get("varname") for o in objs
+                        if o.get("varname") and o.get("varname") != "(unnamed)"
+                        and any(o.get("text", "").startswith(t) for t in audio_types)
+                        and o.get("varname") not in connected_targets
+                        and o.get("maxclass") not in ("inlet", "outlet")]
+        if disconnected:
+            issues.append(f"{len(disconnected)} audio object(s) with no incoming connections")
+
+        # 3. Orphan sends/receives
+        sends = set()
+        receives = set()
+        for o in objs:
+            text = o.get("text", "")
+            parts = text.split(None, 1)
+            if len(parts) == 2:
+                cmd, name = parts
+                if cmd in ("s", "send"):
+                    sends.add(name)
+                elif cmd in ("r", "receive"):
+                    receives.add(name)
+        orphan_sends = sends - receives
+        orphan_rcvs = receives - sends
+        if orphan_sends:
+            issues.append(f"{len(orphan_sends)} orphan sends(s): {', '.join(sorted(orphan_sends)[:5])}")
+        if orphan_rcvs:
+            issues.append(f"{len(orphan_rcvs)} orphan receive(s): {', '.join(sorted(orphan_rcvs)[:5])}")
+
+        # 4. High gain
+        for o in objs:
+            text = o.get("text", "")
+            if text.startswith(("gain~", "mc.gain~", "*~")):
+                parts = text.split()
+                if len(parts) >= 2:
+                    try:
+                        val = float(parts[1])
+                        if val > 2.0:
+                            issues.append(f"High gain: {text} — risk of clipping")
+                    except ValueError:
+                        pass
+
+        # 5. Clipping protection
+        has_softclip = any("tanh~" in o.get("text", "") or "clip~" in o.get("text", "")
+                          for o in objs)
+        if has_dac and not has_softclip:
+            issues.append("No tanh~/clip~ before output — consider soft-clip protection")
+
+        summary = f"=== Safety Analysis ===\n{len(objs)} objects, {len(conns)} connections\nIssues: {len(issues)}"
+        if not issues:
+            return summary + "\n\nNo issues found!"
+        return summary + "\n\n" + "\n".join(f"- {i}" for i in issues)
+
+    @_S.mcp.tool()
+    def max_patch_report() -> str:
+        """Generate a comprehensive patch report combining stats,
+        class distribution, and type classification."""
+        _S._require_init()
+        try:
+            data = _S._dump_raw()
+        except RuntimeError as e:
+            return f"ERROR: {e}"
+
+        from collections import Counter
+        objs = data.get("objects", [])
+        conns = data.get("lines", [])
+        classes = Counter(o.get("maxclass", "?") for o in objs)
+
+        is_generator = any(o.get("text", "").startswith((
+            "cycle~", "phasor~", "saw~", "tri~", "rect~",
+            "noise~", "groove~", "play~", "sfplay~", "gen~",
+            "mc.cycle~", "mc.phasor~", "mc.gen~"
+        )) for o in objs)
+
+        ui_ctrl = sum(1 for o in objs if o.get("maxclass") in (
+            "flonum", "number", "slider", "dial", "toggle", "button"))
+        audio_objs = sum(1 for o in objs if o.get("maxclass", "").endswith("~"))
+
+        lines = [
+            f"=== Patch Report ===",
+            f"{len(objs)} objects, {len(conns)} connections",
+            f"{len(classes)} object types | {audio_objs} audio | {ui_ctrl} UI controls",
+            f"Type: {'Generator' if is_generator else 'Processor/Effect'}",
+            "",
+            f"Top objects:",
+        ]
+        for cls, cnt in classes.most_common(12):
+            bar = chr(9608) * min(cnt, 25)
+            lines.append(f"  {cls:20s} x{cnt:3d} {bar}")
+
+        return "\n".join(lines)
+
+    @_S.mcp.tool()
+    def max_feedback_loops() -> str:
+        """Detect potential feedback loops in the audio signal chain.
+        A feedback loop is when an audio signal can cycle back to its source.
+        Uses simple cycle detection on the connection graph."""
+        _S._require_init()
+        try:
+            data = _S._dump_raw()
+        except RuntimeError as e:
+            return f"ERROR: {e}"
+        objs = data.get("objects", [])
+        conns = data.get("lines", [])
+        adj = {}
+        for c in conns:
+            src = c.get("src")
+            dst = c.get("dst")
+            if src and dst:
+                adj.setdefault(src, set()).add(dst)
+        visited = set()
+        rec_stack = set()
+        cycles = []
+        all_audio = {o.get("varname") for o in objs if o.get("maxclass", "").endswith("~")}
+        def dfs(node, path):
+            if node in rec_stack:
+                idx = path.index(node) if node in path else 0
+                cycle = path[idx:] + [node]
+                if len(cycle) >= 3:
+                    cycles.append(" -> ".join(cycle))
+                return
+            if node in visited:
+                return
+            visited.add(node)
+            rec_stack.add(node)
+            path.append(node)
+            for neighbor in adj.get(node, set()):
+                if neighbor in all_audio or neighbor in adj:
+                    dfs(neighbor, path)
+            path.pop()
+            rec_stack.discard(node)
+        for node in all_audio:
+            dfs(node, [])
+        if cycles:
+            return f"Found {len(cycles)} potential feedback loop(s):\n" + "\n".join(cycles[:5])
+        return "No feedback loops detected"
+
+
 # ── Undo/Redo application helpers ────────────────────────────────────────
 
 def _apply_inverse(entry: Entry, direction: str) -> str:

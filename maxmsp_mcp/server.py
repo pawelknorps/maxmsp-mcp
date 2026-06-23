@@ -21,7 +21,7 @@ import os
 import re
 import sys
 from collections import deque
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import time as _time
 from mcp.server.fastmcp import FastMCP
@@ -567,7 +567,7 @@ def max_verify() -> str:
 
 
 @mcp.tool()
-def max_build_patch(objects: List[dict], connections: List[dict] = [], title: str = "") -> str:
+def max_build_patch(objects: list, connections: list = [], title: str = "") -> str:
     """Build a whole patch at once from a graph. The server lays everything out
     automatically (no overlaps, flow top-to-bottom), wires it, verifies by
     reading the patch back, and reissues any missing connection itself before

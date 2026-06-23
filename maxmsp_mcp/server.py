@@ -23,6 +23,7 @@ import sys
 from collections import deque
 from typing import List, Optional
 
+import time as _time
 from mcp.server.fastmcp import FastMCP
 
 from .guide import GUIDE
@@ -34,10 +35,11 @@ mcp = FastMCP("maxmsp")
 state = PatchState()
 tx = MaxTransport()
 rx: Optional[MaxReturn] = None
+_rx_timeout: float = 3.0  # default timeout for MaxReturn.wait()
 
 # Server-side console log buffer (captures all OSC commands for debugging)
-_console_buffer: list[str] = []
-_MAX_CONSOLE_LINES = 200
+_CONSOLE_BUFFER: list[str] = []
+_MAX_CONSOLE = 200
 
 # Extension modules (wired after function definitions)
 _EXT = None
@@ -50,8 +52,7 @@ _NOT_INIT = (
 
 # ── Console log buffer ────────────────────────────────────────────────
 
-_CONSOLE_BUFFER: list[str] = []
-_MAX_CONSOLE = 200
+# (defined at module level above)
 
 def _log_console(msg: str) -> None:
     """Append a message to the server-side console buffer."""
@@ -143,9 +144,110 @@ def _layout(objects: list, connections: list, x0: int = 480, y0: int = 240,
 @mcp.tool()
 def max_init() -> str:
     """Mandatory first call. Returns the orientation guide and unlocks the
-    other tools. Requires max/mcp_host.maxpat open in Max."""
+    other tools. Requires max/mcp_host.maxpat open in Max.
+    Safe to call again to re-initialize after a reset or Max restart."""
     state.initialized = True
+    tx.send("/echo", "ping")
     return GUIDE
+
+
+@mcp.tool()
+def max_ping() -> str:
+    """Check if Max is reachable. Sends /ping and waits for /pong.
+    Use this to diagnose connection issues before calling other tools.
+    Returns latency or an error message."""
+    import time
+    try:
+        listener = _get_rx()
+        listener.flush()
+        start = time.time()
+        tx.send("/ping")
+        address, args = listener.wait(1.5)
+        elapsed = time.time() - start
+        if address == "/pong":
+            return f"OK — Max responded in {elapsed*1000:.0f}ms"
+        return f"Unexpected reply: {address} {args}"
+    except (OSError, RuntimeError, TimeoutError) as e:
+        return (f"NOT REACHABLE — {e}\n"
+                "Check that:\n"
+                "1. Max/MSP is running\n"
+                "2. max/mcp_host.maxpat is open\n"
+                "3. Ports 7400/7401 are not blocked\n"
+                "4. Try max_reset() to re-bind the listener socket")
+
+
+@mcp.tool()
+def max_reset() -> str:
+    """Reset the connection to Max. Closes the return listener socket,
+    clears internal state, and reinitializes. Call this when the server
+    has lost sync with Max (e.g., after Max crashes and restarts)."""
+    global state
+    _close_rx()
+    state = PatchState()
+    state.initialized = True
+    tx.send("/echo", "reset")
+    return ("Reset complete. Internal state cleared. "
+            "The host patch in Max should still be connected. "
+            "If not, re-open max/mcp_host.maxpat in Max and call max_init().")
+
+
+@mcp.tool()
+def max_health() -> str:
+    """Full diagnostic: checks Max connectivity, connection latency,
+    DSP status, and object registry health. Call first when you
+    suspect something is wrong."""
+    import time
+
+    lines = ["═══ maxmsp-mcp Health Check ═══"]
+
+    # 1. Connection check (ping)
+    lines.append("")
+    lines.append("── Connectivity ──")
+    try:
+        listener = _get_rx()
+        listener.flush()
+        start = time.time()
+        tx.send("/ping")
+        address, args = listener.wait(1.5)
+        elapsed = time.time() - start
+        if address == "/pong":
+            lines.append(f"  ✅ Max reachable ({elapsed*1000:.0f}ms)")
+        else:
+            lines.append(f"  ⚠️ Unexpected reply: {address} {args}")
+    except (OSError, RuntimeError, TimeoutError) as e:
+        lines.append(f"  ❌ Max NOT reachable: {e}")
+
+    # 2. Server state
+    lines.append("")
+    lines.append("── Server State ──")
+    lines.append(f"  Initialized: {state.initialized}")
+    lines.append(f"  Objects tracked: {len(state.objects)}")
+    lines.append(f"  Subpatcher depth: {len(state._patcher_stack) if hasattr(state, '_patcher_stack') else 0}")
+    lines.append(f"  DSP state: {state.dsp_on if hasattr(state, 'dsp_on') else 'unknown'}")
+    lines.append(f"  Return port socket: {'bound' if rx is not None else 'not bound'}")
+
+    # 3. Console log stats
+    lines.append("")
+    lines.append("── Console Log ──")
+    lines.append(f"  Logged commands: {len(_CONSOLE_BUFFER)}")
+    lines.append(f"  Memory: ~{len(_CONSOLE_BUFFER) * 80 // 1024} KB")
+
+    # 4. Tool inventory
+    lines.append("")
+    lines.append("── Tools ──")
+    import re
+    with open(__file__) as f:
+        core = re.findall(r"@mcp\.tool\(\)\s*\n\s*def (\w+)", f.read())
+    lines.append(f"  Core: {len(core)}")
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "extensions.py")) as f:
+            ext = re.findall(r"@_S\.mcp\.tool\(\)\s*\n\s*def (\w+)", f.read())
+        lines.append(f"  Extensions: {len(ext)}")
+        lines.append(f"  Total: {len(core) + len(ext)}")
+    except OSError:
+        lines.append("  Extensions: (unavailable)")
+
+    return "\n".join(lines)
 
 
 @mcp.tool()
@@ -360,6 +462,17 @@ def _get_rx() -> MaxReturn:
                 "Another instance may already be listening, or set MAX_RETURN_PORT."
             )
     return rx
+
+
+def _close_rx() -> None:
+    """Close the return socket so _get_rx can re-create it on next call."""
+    global rx
+    if rx is not None:
+        try:
+            rx.close()
+        except OSError:
+            pass
+        rx = None
 
 
 def _dump_raw() -> dict:

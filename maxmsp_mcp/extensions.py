@@ -1063,7 +1063,7 @@ def _register_all():
         and the active subpatcher stack."""
         _S._require_init()
         ctx = _S.state
-        stack = ctx._subpatcher_stack if hasattr(ctx, '_subpatcher_stack') else []
+        stack = ctx._patcher_stack if hasattr(ctx, '_patcher_stack') else []
         current = ctx.current_patcher if hasattr(ctx, 'current_patcher') else "top-level"
         depth = len(stack)
         return (f"Current patcher: {current}\n"

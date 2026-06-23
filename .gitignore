@@ -25,3 +25,4 @@ test_*.py
 tessella_full.json
 experiment_summary.md
 max/mcp_host.maxpat.bak
+max/mcp_host draft.maxpat

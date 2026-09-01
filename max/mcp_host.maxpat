@@ -307,6 +307,25 @@
               },
               {
                 "box": {
+                  "id": "obj-maxpacket-init",
+                  "maxclass": "newobj",
+                  "numinlets": 1,
+                  "numoutlets": 1,
+                  "outlettype": [
+                    ""
+                  ],
+                  "patching_rect": [
+                    620.0,
+                    277.0,
+                    210.0,
+                    22.0
+                  ],
+                  "text": "loadmess maxpacketsize 60000",
+                  "varname": "mcp_udp_init"
+                }
+              },
+              {
+                "box": {
                   "id": "obj-16",
                   "maxclass": "newobj",
                   "numinlets": 1,
@@ -1089,6 +1108,18 @@
                   ],
                   "destination": [
                     "obj-34",
+                    0
+                  ]
+                }
+              },
+              {
+                "patchline": {
+                  "source": [
+                    "obj-maxpacket-init",
+                    0
+                  ],
+                  "destination": [
+                    "obj-13",
                     0
                   ]
                 }

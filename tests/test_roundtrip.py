@@ -153,6 +153,33 @@ def test_host_send_route_uses_thispatcher_script_message():
     assert send_box["text"] == "prepend script send"
 
 
+def test_host_increases_udp_return_packet_size():
+    import json
+    from pathlib import Path
+
+    host = json.loads(
+        (Path(__file__).parents[1] / "max" / "mcp_host.maxpat").read_text()
+    )
+    server_box = next(
+        item["box"] for item in host["patcher"]["boxes"]
+        if item["box"].get("text") == "p mcp_server"
+    )
+    patcher = server_box["patcher"]
+    boxes = {
+        item["box"].get("varname"): item["box"]
+        for item in patcher["boxes"]
+    }
+
+    initializer = boxes["mcp_udp_init"]
+    udp_return = boxes["mcp_udps"]
+    assert initializer["text"] == "loadmess maxpacketsize 60000"
+    assert any(
+        line["patchline"]["source"] == [initializer["id"], 0]
+        and line["patchline"]["destination"] == [udp_return["id"], 0]
+        for line in patcher["lines"]
+    )
+
+
 # ---- OSC decode + read-back ------------------------------------------------
 
 def test_osc_decode_roundtrip():

@@ -95,7 +95,7 @@ The LLM will call `max_init()` first to get the orientation guide, then you can:
 | `max_disconnect(from_name, outlet, to_name, inlet)` | Disconnect objects |
 | `max_delete(name)` | Delete an object |
 | `max_set_dsp(on)` | Turn DSP on/off |
-| `max_send(name, value)` | Send a value to a named receive |
+| `max_send(name, args)` | Send a typed message to an object by Scripting Name |
 | `max_clear_canvas()` | Delete all created objects |
 | `max_get_state()` | Show server's object registry |
 | `max_dump_patch()` | Read back everything in the patch |

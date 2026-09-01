@@ -98,15 +98,58 @@ function knownLabels() {
 // Reading the patch: trigger [v8 dump.js], await the /patch reply
 // ---------------------------------------------------------------------------
 let pendingDump = null;
+let pendingDumpChunks = null;
+
+function finishPendingDump(jsonStr) {
+    if (!pendingDump) return;
+    const resolve = pendingDump;
+    pendingDump = null;
+    pendingDumpChunks = null;
+    resolve(jsonStr);
+}
+
 Max.addHandler("/patch", (jsonStr) => {
-    if (pendingDump) { const r = pendingDump; pendingDump = null; r(jsonStr); }
+    finishPendingDump(jsonStr);
+});
+Max.addHandler("/patch_chunk", (index, total, chunk) => {
+    if (!pendingDump) return;
+
+    const chunkIndex = Number(index);
+    const chunkTotal = Number(total);
+    if (!Number.isInteger(chunkIndex) || !Number.isInteger(chunkTotal) ||
+        chunkIndex < 0 || chunkIndex >= chunkTotal || chunkTotal < 1) return;
+
+    if (!pendingDumpChunks || pendingDumpChunks.total !== chunkTotal) {
+        pendingDumpChunks = {
+            total: chunkTotal,
+            received: 0,
+            chunks: new Array(chunkTotal),
+        };
+    }
+
+    if (pendingDumpChunks.chunks[chunkIndex] === undefined) {
+        pendingDumpChunks.received += 1;
+    }
+    pendingDumpChunks.chunks[chunkIndex] = String(chunk);
+
+    if (pendingDumpChunks.received === pendingDumpChunks.total) {
+        finishPendingDump(pendingDumpChunks.chunks.join(""));
+    }
 });
 function readPatch(timeoutMs) {
     return new Promise((resolve) => {
         let done = false;
+        pendingDumpChunks = null;
         pendingDump = (s) => { if (!done) { done = true; resolve(s); } };
         Max.outlet("/dump");
-        setTimeout(() => { if (!done) { done = true; pendingDump = null; resolve('{"objects":[],"lines":[]}'); } }, timeoutMs || 1500);
+        setTimeout(() => {
+            if (!done) {
+                done = true;
+                pendingDump = null;
+                pendingDumpChunks = null;
+                resolve('{"objects":[],"lines":[]}');
+            }
+        }, timeoutMs || 1500);
     });
 }
 

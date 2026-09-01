@@ -20,7 +20,40 @@ inlets = 1;
 outlets = 1;
 
 var DEBUG = 0;       // set to 1 to post JSON to Max Console on each dump
-var MAX_CHUNK = 56000;  // safe UDP payload — 56 KB leaves room for OSC framing
+// Limit encoded bytes, not JavaScript characters. Non-ASCII text such as CJK
+// uses multiple UTF-8 bytes per character and previously overflowed the
+// 60,000-byte UDP packet limit even when payload.length was below 56,000.
+var MAX_CHUNK_BYTES = 48000;
+
+function utf8ByteLength(s) {
+    return unescape(encodeURIComponent(s)).length;
+}
+
+function splitUtf8(s, maxBytes) {
+    var chunks = [];
+    var start = 0;
+    var bytes = 0;
+    var i = 0;
+
+    while (i < s.length) {
+        var codePoint = s.codePointAt(i);
+        var width = codePoint > 0xFFFF ? 2 : 1;
+        var character = s.substring(i, i + width);
+        var characterBytes = utf8ByteLength(character);
+
+        if (bytes > 0 && bytes + characterBytes > maxBytes) {
+            chunks.push(s.substring(start, i));
+            start = i;
+            bytes = 0;
+        }
+
+        bytes += characterBytes;
+        i += width;
+    }
+
+    if (start < s.length || chunks.length === 0) chunks.push(s.substring(start));
+    return chunks;
+}
 
 function bang() { dump(); }
 function msg_int() { dump(); }
@@ -61,15 +94,16 @@ function dump() {
 
     var payload = JSON.stringify({ patcher: "top", objects: objects, lines: connections });
 
-    if (payload.length <= MAX_CHUNK) {
-        if (DEBUG) post("dump:", payload.length, "bytes (single)\n");
+    var payloadBytes = utf8ByteLength(payload);
+    if (payloadBytes <= MAX_CHUNK_BYTES) {
+        if (DEBUG) post("dump:", payloadBytes, "bytes (single)\n");
         outlet(0, "/patch", payload);
     } else {
-        var total = Math.ceil(payload.length / MAX_CHUNK);
-        if (DEBUG) post("dump:", payload.length, "bytes,", total, "chunks\n");
+        var chunks = splitUtf8(payload, MAX_CHUNK_BYTES);
+        var total = chunks.length;
+        if (DEBUG) post("dump:", payloadBytes, "bytes,", total, "chunks\n");
         for (var i = 0; i < total; i++) {
-            var chunk = payload.substring(i * MAX_CHUNK, (i + 1) * MAX_CHUNK);
-            outlet(0, "/patch_chunk", i, total, chunk);
+            outlet(0, "/patch_chunk", i, total, chunks[i]);
         }
     }
 }

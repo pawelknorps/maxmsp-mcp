@@ -21,7 +21,7 @@ import os
 import re
 import sys
 from collections import deque
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import time as _time
 from mcp.server.fastmcp import FastMCP
@@ -420,12 +420,27 @@ def max_set_dsp(on: bool) -> str:
 
 
 @mcp.tool()
-def max_send(name: str, args: List[str]) -> str:
-    """Forward a message (args...) to a [receive <name>] / [r <name>] already
-    present in the patch. Used to drive a running patch."""
+def max_send(name: str, args: List[Any]) -> str:
+    """Send a message to an existing object by Scripting Name.
+
+    Numeric strings are converted back to Max int/float atoms so MCP clients
+    whose schemas serialize all arguments as strings can still drive number
+    boxes, sliders, toggles, and signal parameters.
+    """
     _require_init()
-    tx.send("/send", name, *[str(a) for a in args])
-    return f"sent to [r {name}]: {' '.join(str(a) for a in args)}"
+    atoms: list = []
+    for arg in args:
+        if isinstance(arg, bool):
+            atoms.append(int(arg))
+        elif isinstance(arg, (int, float)):
+            atoms.append(arg)
+        elif isinstance(arg, str):
+            atoms.extend(_atomize([arg]))
+        else:
+            atoms.append(str(arg))
+    tx.send("/send", name, *atoms)
+    rendered = " ".join(str(a) for a in atoms)
+    return f"sent to object '{name}' by Scripting Name: {rendered}"
 
 
 @mcp.tool()

@@ -78,7 +78,8 @@ def test_create_assigns_stable_names():
     r0 = server.max_create_object("cycle~", ["440"])
     r1 = server.max_create_object("dac~", [])
     assert "obj_0" in r0 and "obj_1" in r1
-    assert fake.calls[0] == ("/newdefault", ["obj_0", 40, 40, "cycle~", "440"])
+    creates = [call for call in fake.calls if call[0] == "/newdefault"]
+    assert creates[0] == ("/newdefault", ["obj_0", 40, 40, "cycle~", "440"])
 
 
 def test_connect_validates_names():
@@ -115,6 +116,41 @@ def test_clear_deletes_each_name():
     assert len(deletes) == 2
     assert "2" in out
     assert server.state.objects == {}
+
+
+def test_send_targets_scripting_name_and_preserves_atom_types():
+    fake = _fresh()
+    server.max_init()
+
+    out = server.max_send(
+        "ui_bed",
+        [20, 0.5, True, "bang", "-7", "1.25", "a symbol"],
+    )
+
+    assert fake.calls[-1] == (
+        "/send",
+        ["ui_bed", 20, 0.5, 1, "bang", -7, 1.25, "a symbol"],
+    )
+    assert "Scripting Name" in out
+
+
+def test_host_send_route_uses_thispatcher_script_message():
+    import json
+    from pathlib import Path
+
+    host = json.loads(
+        (Path(__file__).parents[1] / "max" / "mcp_host.maxpat").read_text()
+    )
+    server_box = next(
+        item["box"] for item in host["patcher"]["boxes"]
+        if item["box"].get("text") == "p mcp_server"
+    )
+    send_box = next(
+        item["box"] for item in server_box["patcher"]["boxes"]
+        if item["box"].get("varname") == "mcp_psend_n"
+    )
+
+    assert send_box["text"] == "prepend script send"
 
 
 # ---- OSC decode + read-back ------------------------------------------------

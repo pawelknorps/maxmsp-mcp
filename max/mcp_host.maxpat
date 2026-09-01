@@ -367,7 +367,7 @@
                     120.0,
                     22.0
                   ],
-                  "text": "prepend send",
+                  "text": "prepend script send",
                   "varname": "mcp_psend_n"
                 }
               },
